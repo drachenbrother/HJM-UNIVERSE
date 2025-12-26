@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>模拟宇宙 - 构造分析终端</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+        }
+
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* HUD UI 层 */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            pointer-events: none;
+            box-shadow: inset 0 0 100px rgba(0, 150, 255, 0.2);
+        }
+
+        /* --- 公共面板样式 --- */
+        .panel-frame {
+            border: 1px solid rgba(0, 243, 255, 0.3);
+            background: rgba(0, 20, 40, 0.5);
+            position: relative;
+            backdrop-filter: blur(4px);
+            margin-bottom: 15px;
+            transition: border-color 0.2s, background-color 0.2s;
+        }
+        
+        .panel-frame::before {
+            content: ''; position: absolute; top: -1px; left: -1px;
+            width: 10px; height: 10px;
+            border-top: 2px solid #00f3ff; border-left: 2px solid #00f3ff;
+            transition: border-color 0.3s;
+        }
+        .panel-frame::after {
+            content: ''; position: absolute; bottom: -1px; right: -1px;
+            width: 10px; height: 10px;
+            border-bottom: 2px solid #00f3ff; border-right: 2px solid #00f3ff;
+            transition: border-color 0.3s;
+        }
+
+        .view-label {
+            position: absolute; top: 4px; left: 4px;
+            font-size: 9px; color: #00f3ff;
+            background: rgba(0,0,0,0.8); padding: 2px 4px;
+            letter-spacing: 1px;
+            text-shadow: 0 0 2px #00f3ff;
+            z-index: 10;
+            transition: color 0.3s;
+        }
+
+        /* --- 左右侧边栏布局 --- */
+        .sidebar {
+            position: absolute; top: 50%; 
+            transform: translateY(-50%);
+            width: 200px;
+            display: flex; flex-direction: column;
+            pointer-events: auto;
+        }
+        .sidebar.left { left: 20px; }
+        .sidebar.right { right: 20px; }
+
+        /* 左侧模块 */
+        .radar-box {
+            width: 100%; height: 200px;
+            display: flex; justify-content: center; align-items: center;
+            overflow: hidden;
+        }
+        .radar-circle {
+            width: 160px; height: 160px;
+            border: 1px dashed rgba(0, 243, 255, 0.3);
+            border-radius: 50%;
+            position: relative;
+        }
+        .radar-circle::after {
+            content: ''; position: absolute;
+            top: 50%; left: 50%; width: 50%; height: 2px;
+            background: linear-gradient(90deg, transparent, #00f3ff);
+            transform-origin: 0 0;
+            animation: radar-spin 4s linear infinite;
+        }
+        .radar-dot {
+            position: absolute; width: 4px; height: 4px;
+            background: #ff0099; border-radius: 50%;
+            box-shadow: 0 0 4px #ff0099;
+            opacity: 0;
+            animation: dot-fade 2s ease-out forwards;
+        }
+
+        .wave-box { width: 100%; height: 80px; padding: 2px; box-sizing: border-box; }
+        #wave-canvas { width: 100%; height: 100%; display: block; }
+
+        .log-box {
+            width: 100%; height: 140px;
+            padding: 25px 10px 10px 10px; box-sizing: border-box;
+            font-size: 10px; color: rgba(0, 243, 255, 0.7);
+            overflow: hidden;
+            display: flex; flex-direction: column; justify-content: flex-end;
+            line-height: 1.4;
+        }
+        .log-line { margin: 1px 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+        .log-line::before { content: '>> '; opacity: 0.5; }
+        .log-line.warn { color: #ff0099; text-shadow: 0 0 2px #ff0099; }
+
+        /* --- 右侧新模块 --- */
+        /* 1. 能量反应堆 */
+        .reactor-box {
+            width: 100%; height: 140px;
+            padding: 30px 10px 10px; box-sizing: border-box;
+            display: flex; justify-content: space-between; align-items: flex-end;
+        }
+        .reactor-bar {
+            width: 15%; background: rgba(0, 243, 255, 0.2);
+            position: relative; transition: height 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .reactor-bar::after {
+            content: ''; position: absolute; bottom: 0; left: 0; width: 100%; height: 2px;
+            background: #00f3ff; box-shadow: 0 0 5px #00f3ff;
+        }
+
+        /* 2. 加密矩阵 */
+        .cipher-box {
+            width: 100%; height: 140px;
+            padding: 25px 10px 10px; box-sizing: border-box;
+            font-size: 10px; color: rgba(0, 243, 255, 0.5);
+            font-family: monospace; line-height: 1.2;
+            overflow: hidden; text-align: center;
+            letter-spacing: 2px; word-break: break-all;
+        }
+
+        /* 3. 目标锁定 */
+        .target-box {
+            width: 100%; height: 140px;
+            position: relative;
+            display: flex; justify-content: center; align-items: center;
+        }
+        .target-ring {
+            position: absolute; border: 1px solid rgba(0, 243, 255, 0.4); border-radius: 50%;
+            transition: border-color 0.3s;
+        }
+        .tr-1 { width: 80px; height: 80px; border-style: dashed; animation: spin-cw 10s linear infinite; }
+        .tr-2 { width: 110px; height: 110px; border-left-color: transparent; border-right-color: transparent; animation: spin-ccw 5s linear infinite; }
+        .target-text { font-size: 10px; color: #00f3ff; text-align: center; transition: color 0.3s; }
+
+        @keyframes radar-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        @keyframes dot-fade { 0% { opacity: 1; transform: scale(1.5); } 100% { opacity: 0; transform: scale(0.5); } }
+        @keyframes spin-cw { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        @keyframes spin-ccw { 0% { transform: rotate(0deg); } 100% { transform: rotate(-360deg); } }
+
+        /* --- 其他 UI --- */
+        .corner {
+            position: absolute; width: 100px; height: 100px;
+            border: 2px solid rgba(0, 243, 255, 0.3);
+            transition: all 0.5s ease;
+        }
+        .top-left { top: 20px; left: 20px; border-right: none; border-bottom: none; }
+        .bottom-left { bottom: 20px; left: 20px; border-right: none; border-top: none; }
+        .top-right { top: 20px; right: 20px; border-left: none; border-bottom: none; }
+        .bottom-right { bottom: 20px; right: 20px; border-left: none; border-top: none; }
+
+        .title-block {
+            position: absolute; top: 30px; left: 50%;
+            transform: translateX(-50%); text-align: center; color: #fff;
+            text-transform: uppercase; letter-spacing: 4px;
+        }
+        .title-block h1 { font-size: 20px; margin: 0; text-shadow: 0 0 10px rgba(255, 255, 255, 0.8); }
+        .title-block .subtitle { font-size: 10px; color: rgba(0, 243, 255, 0.6); margin-top: 5px; }
+
+        .instruction {
+            position: absolute; bottom: 30px; left: 50%;
+            transform: translateX(-50%); color: rgba(255, 255, 255, 0.5);
+            font-size: 12px; letter-spacing: 2px;
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse { 0% { opacity: 0.3; } 50% { opacity: 1; } 100% { opacity: 0.3; } }
+
+        .scanline {
+            width: 100%; height: 2px;
+            background: rgba(0, 243, 255, 0.1);
+            position: absolute; top: 0;
+            animation: scan 3s linear infinite;
+        }
+        @keyframes scan { 0% { top: 0%; } 100% { top: 100%; } }
+
+        /* 启动遮罩层 (新增) */
+        #start-screen {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            z-index: 9999;
+            display: flex; justify-content: center; align-items: center;
+            flex-direction: column;
+            cursor: pointer;
+            transition: opacity 0.5s;
+        }
+        #start-btn {
+            padding: 15px 40px;
+            border: 2px solid #00f3ff;
+            color: #00f3ff;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 18px;
+            text-transform: uppercase;
+            letter-spacing: 3px;
+            background: transparent;
+            box-shadow: 0 0 20px rgba(0, 243, 255, 0.3);
+            animation: pulse 2s infinite;
+        }
+        #start-text { margin-top: 20px; color: #666; font-size: 12px; }
+
+        #loader {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; z-index: 100;
+            display: flex; justify-content: center; align-items: center;
+            color: #00f3ff; transition: opacity 1s ease;
+        }
+
+        /* 跃迁状态样式 (红色警告) */
+        body.warping .panel-frame { border-color: rgba(255, 0, 153, 0.5); background: rgba(40, 0, 20, 0.6); }
+        body.warping .panel-frame::before, body.warping .panel-frame::after { border-color: #ff0099; }
+        body.warping .view-label { color: #ff0099; text-shadow: 0 0 2px #ff0099; }
+        
+        body.warping .radar-circle { border-color: rgba(255, 0, 153, 0.5); }
+        body.warping .radar-circle::after { background: linear-gradient(90deg, transparent, #ff0099); animation-duration: 1s; }
+        
+        body.warping .corner { border-color: rgba(255, 0, 153, 0.5); }
+        body.warping .log-box { color: rgba(255, 0, 153, 0.8); }
+        body.warping .title-block .subtitle { color: #ff0099; }
+        
+        /* 跃迁时右侧模块变色与加速 */
+        body.warping .reactor-bar { background: rgba(255, 0, 153, 0.2); transition-duration: 0.05s; } /* 跃迁时条形图变化更快 */
+        body.warping .reactor-bar::after { background: #ff0099; box-shadow: 0 0 5px #ff0099; }
+        body.warping .cipher-box { color: rgba(255, 0, 153, 0.7); text-shadow: 0 0 3px #ff0099; }
+        body.warping .target-ring { border-color: rgba(255, 0, 153, 0.4); animation-duration: 1s; } /* 环旋转加速 */
+        body.warping .target-text { color: #ff0099; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <!-- 启动遮罩层：强制用户点击以激活音频 -->
+    <div id="start-screen">
+        <div id="start-btn">INITIALIZE SYSTEM</div>
+        <div id="start-text">CLICK TO ENGAGE NEURAL LINK</div>
+    </div>
+
+    <div id="loader">SYSTEM INITIALIZING...</div>
+    <div id="canvas-container"></div>
+
+    <div id="ui-layer">
+        <div class="scanline"></div>
+        <div class="corner top-left"></div>
+        <div class="corner bottom-left"></div>
+        <div class="corner top-right"></div>
+        <div class="corner bottom-right"></div>
+
+        <div class="title-block">
+            <h1>Simulated Universe</h1>
+            <div class="subtitle">PROJECT: ARCHITECT // ANALYZER MODE</div>
+        </div>
+
+        <!-- 左侧：数据控制台 -->
+        <div class="sidebar left">
+            <div class="panel-frame radar-box" id="radar-container">
+                <div class="view-label">ENTROPY RADAR</div>
+                <div class="radar-circle"></div>
+            </div>
+            <div class="panel-frame wave-box">
+                <div class="view-label">HARMONIC WAVE</div>
+                <canvas id="wave-canvas"></canvas>
+            </div>
+            <div class="panel-frame log-box" id="log-container">
+                <div class="view-label">KERNEL LOG</div>
+            </div>
+        </div>
+
+        <!-- 右侧：战术分析模块 -->
+        <div class="sidebar right">
+            <!-- 1. 能源反应堆 -->
+            <div class="panel-frame reactor-box" id="reactor-container">
+                <div class="view-label">REACTOR CORE</div>
+                <div class="reactor-bar" style="height: 30%"></div>
+                <div class="reactor-bar" style="height: 50%"></div>
+                <div class="reactor-bar" style="height: 80%"></div>
+                <div class="reactor-bar" style="height: 40%"></div>
+                <div class="reactor-bar" style="height: 60%"></div>
+            </div>
+            
+            <!-- 2. 加密矩阵 -->
+            <div class="panel-frame cipher-box" id="cipher-container">
+                <div class="view-label">DECRYPTION MATRIX</div>
+                <!-- JS 填充 -->
+            </div>
+
+            <!-- 3. 目标锁定 -->
+            <div class="panel-frame target-box">
+                <div class="view-label">TARGET LOCK</div>
+                <div class="target-ring tr-1"></div>
+                <div class="target-ring tr-2"></div>
+                <div class="target-text">
+                    DIST: <span id="dist-val">8492</span><br>
+                    VEL: <span id="vel-val">340</span>
+                </div>
+            </div>
+        </div>
+        
+        <div class="instruction">
+            [ HOLD MOUSE ] 空间跃迁 (WARP)
+        </div>
+    </div>
+
+    <!-- 音乐文件配置 -->
+    <audio id="bgm-normal" loop preload="auto">
+        <source src="1.mp3" type="audio/mpeg">
+    </audio>
+    <audio id="bgm-warp" loop preload="auto">
+        <source src="2.mp3" type="audio/mpeg">
+    </audio>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        // --- 0. 全局状态 ---
+        let mouseX = 0, mouseY = 0;
+        let targetX = 0, targetY = 0;
+        let isWarping = false;
+        let warpSpeed = 0;
+        let audioStarted = false;
+        const dpr = window.devicePixelRatio || 1;
+
+        // --- 1. 音乐控制器 ---
+        const bgmNormal = document.getElementById('bgm-normal');
+        const bgmWarp = document.getElementById('bgm-warp');
+        bgmNormal.volume = 0.6;
+        bgmWarp.volume = 0.8;
+
+        // 启动系统 (由点击触发)
+        function startSystem() {
+            if (audioStarted) return;
+            audioStarted = true;
+            
+            // 隐藏启动遮罩
+            const startScreen = document.getElementById('start-screen');
+            startScreen.style.opacity = 0;
+            setTimeout(() => startScreen.style.display = 'none', 500);
+
+            // 播放常态音乐 - 优化错误处理
+            const playPromise = bgmNormal.play();
+            if (playPromise !== undefined) {
+                playPromise.then(() => {
+                    console.log("Audio started successfully");
+                }).catch(e => {
+                    // 忽略“被暂停打断”的错误，这在快速切换时很常见且无害
+                    if (e.name === 'AbortError' || e.message.includes('interrupted')) {
+                        console.log("Audio play interrupted (normal behavior during switching)");
+                    } else {
+                        console.error("Audio play failed:", e);
+                    }
+                });
+            }
+        }
+
+        function switchMusic(warpState) {
+            if (!audioStarted) return;
+            
+            if (warpState) {
+                bgmNormal.pause();
+                bgmNormal.currentTime = 0;
+                bgmWarp.play().catch(e => {});
+            } else {
+                bgmWarp.pause();
+                bgmWarp.currentTime = 0;
+                bgmNormal.play().catch(e => {});
+            }
+        }
+
+        // 绑定启动事件
+        document.getElementById('start-screen').addEventListener('click', startSystem);
+
+        // --- 2. 基础场景 (Three.js) ---
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000000, 0.002);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
+        camera.position.z = 100;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        container.appendChild(renderer.domElement);
+
+        // --- 3. 核心物体 ---
+        const coreGroup = new THREE.Group();
+        scene.add(coreGroup);
+
+        const geometryCore = new THREE.IcosahedronGeometry(15, 1);
+        const materialCore = new THREE.MeshBasicMaterial({ 
+            color: 0x00f3ff, wireframe: true, transparent: true, opacity: 0.5
+        });
+        const core = new THREE.Mesh(geometryCore, materialCore);
+        coreGroup.add(core);
+
+        const innerGeo = new THREE.IcosahedronGeometry(8, 0);
+        const innerMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+        const innerCore = new THREE.Mesh(innerGeo, innerMat);
+        coreGroup.add(innerCore);
+
+        const ringGeo = new THREE.TorusGeometry(35, 0.2, 16, 100);
+        const ringMat = new THREE.MeshBasicMaterial({ color: 0xff0099, transparent: true, opacity: 0.3 });
+        const ring1 = new THREE.Mesh(ringGeo, ringMat);
+        coreGroup.add(ring1);
+        
+        const ring2 = ring1.clone();
+        ring2.rotation.x = Math.PI / 2;
+        ring2.scale.set(1.2, 1.2, 1.2);
+        coreGroup.add(ring2);
+
+        // --- 4. 粒子系统 ---
+        const starsGeometry = new THREE.BufferGeometry();
+        const starsCount = 3000;
+        const posArray = new Float32Array(starsCount * 3);
+        const speedArray = new Float32Array(starsCount);
+
+        for(let i = 0; i < starsCount * 3; i+=3) {
+            posArray[i] = (Math.random() - 0.5) * 2000;
+            posArray[i+1] = (Math.random() - 0.5) * 2000;
+            posArray[i+2] = (Math.random() - 0.5) * 2000;
+            speedArray[i/3] = Math.random();
+        }
+        starsGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+        const starsMaterial = new THREE.PointsMaterial({
+            size: 2, color: 0xffffff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending
+        });
+        const starMesh = new THREE.Points(starsGeometry, starsMaterial);
+        scene.add(starMesh);
+
+        // --- 5. 左侧 UI 逻辑 ---
+        const radarCircle = document.querySelector('.radar-circle');
+        setInterval(() => {
+            if (Math.random() > 0.6) {
+                const dot = document.createElement('div');
+                dot.className = 'radar-dot';
+                const angle = Math.random() * Math.PI * 2;
+                const r = Math.random() * 60;
+                const x = 80 + Math.cos(angle) * r;
+                const y = 80 + Math.sin(angle) * r;
+                dot.style.left = x + 'px';
+                dot.style.top = y + 'px';
+                radarCircle.appendChild(dot);
+                setTimeout(() => dot.remove(), 2000);
+            }
+        }, 500);
+
+        const logContainer = document.getElementById('log-container');
+        const logs = ["Scanning...", "Entropy: OK", "Buffer: 100%", "Packet [0x4F]", "Physics: 60Hz", "Radiation: LOW", "Decryption..."];
+        function addLog() {
+            const line = document.createElement('div');
+            line.className = 'log-line';
+            const msg = logs[Math.floor(Math.random() * logs.length)];
+            const id = Math.floor(Math.random() * 9999);
+            line.innerText = `[${id}] ${msg}`;
+            if (isWarping) {
+                line.classList.add('warn');
+                line.innerText = `[WARN] SURGE DETECTED [${id}]`;
+            }
+            logContainer.appendChild(line);
+            if (logContainer.children.length > 8) logContainer.removeChild(logContainer.firstChild);
+        }
+        setInterval(addLog, 800);
+
+        const waveCanvas = document.getElementById('wave-canvas');
+        const waveCtx = waveCanvas.getContext('2d');
+        const setupWaveCanvas = () => {
+            const rect = waveCanvas.parentElement.getBoundingClientRect();
+            waveCanvas.width = rect.width * dpr;
+            waveCanvas.height = rect.height * dpr;
+            waveCtx.scale(dpr, dpr);
+        };
+        setupWaveCanvas();
+
+        let waveOffset = 0;
+        function drawWave() {
+            const w = waveCanvas.width / dpr;
+            const h = waveCanvas.height / dpr;
+            waveCtx.clearRect(0, 0, w, h);
+            waveCtx.beginPath();
+            waveCtx.moveTo(0, h / 2);
+            for (let x = 0; x < w; x++) {
+                const freq = isWarping ? 0.2 : 0.05;
+                const amp = isWarping ? 30 : 15;
+                const y = h / 2 + Math.sin(x * freq + waveOffset) * amp;
+                waveCtx.lineTo(x, y);
+            }
+            waveCtx.strokeStyle = isWarping ? '#ff0099' : '#00f3ff';
+            waveCtx.lineWidth = 1.5;
+            waveCtx.stroke();
+            waveOffset -= isWarping ? 0.8 : 0.1;
+            requestAnimationFrame(drawWave);
+        }
+        drawWave();
+
+        // --- 6. 右侧 UI 逻辑 (动态帧率) ---
+        
+        const reactorBars = document.querySelectorAll('.reactor-bar');
+        const cipherContainer = document.getElementById('cipher-container');
+        const distVal = document.getElementById('dist-val');
+        const velVal = document.getElementById('vel-val');
+
+        let lastReactorTime = 0;
+        let lastCipherTime = 0;
+        let lastTargetTime = 0;
+
+        function updateRightSide(time) {
+            // 反应堆 (Reactor)
+            const reactorInterval = isWarping ? 50 : 400; 
+            if (time - lastReactorTime > reactorInterval) {
+                reactorBars.forEach(bar => {
+                    const base = isWarping ? 40 : 10;
+                    const range = isWarping ? 60 : 30;
+                    const h = base + Math.random() * range;
+                    bar.style.height = h + '%';
+                });
+                lastReactorTime = time;
+            }
+
+            // 加密矩阵 (Cipher)
+            const cipherInterval = isWarping ? 50 : 500;
+            if (time - lastCipherTime > cipherInterval) {
+                let str = "";
+                const charCount = isWarping ? 80 : 40; 
+                for(let i=0; i<charCount; i++) {
+                    str += Math.floor(Math.random()*16).toString(16).toUpperCase() + " ";
+                }
+                cipherContainer.innerHTML = `<div class="view-label">DECRYPTION MATRIX</div>` + str;
+                lastCipherTime = time;
+            }
+
+            // 目标锁定 (Target)
+            const targetInterval = isWarping ? 100 : 800;
+            if (time - lastTargetTime > targetInterval) {
+                const baseDist = 8000;
+                const baseVel = 300;
+                const distJitter = isWarping ? 2000 : 100;
+                const velJitter = isWarping ? 5000 : 50;
+                
+                distVal.innerText = Math.floor(baseDist + (Math.random() - 0.5) * distJitter);
+                velVal.innerText = Math.floor((isWarping ? 20000 : baseVel) + (Math.random() - 0.5) * velJitter);
+                lastTargetTime = time;
+            }
+        }
+
+        // --- 7. 交互与动画 ---
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            setupWaveCanvas();
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            mouseX = (e.clientX - window.innerWidth / 2) * 0.05;
+            mouseY = (e.clientY - window.innerHeight / 2) * 0.05;
+        });
+
+        document.addEventListener('mousedown', (e) => {
+            // 防止点击启动界面时触发跃迁
+            if (e.target.id === 'start-btn' || e.target.id === 'start-screen') return;
+            
+            isWarping = true;
+            switchMusic(true);
+            document.body.classList.add('warping');
+            document.querySelector('.instruction').innerText = ">>> WARP DRIVE ENGAGED <<<";
+            document.querySelector('.instruction').style.color = "#ff0099";
+        });
+
+        document.addEventListener('mouseup', () => {
+            isWarping = false;
+            switchMusic(false);
+            document.body.classList.remove('warping');
+            document.querySelector('.instruction').innerText = "[ MOUSE MOVE ] 旋转视角   [ CLICK ] 空间跃迁";
+            document.querySelector('.instruction').style.color = "rgba(255, 255, 255, 0.5)";
+        });
+
+        const clock = new THREE.Clock();
+
+        function animate(timestamp) {
+            requestAnimationFrame(animate);
+            const elapsedTime = clock.getElapsedTime();
+
+            updateRightSide(timestamp);
+
+            targetX = mouseX * 0.5; targetY = mouseY * 0.5;
+            camera.position.x += (targetX - camera.position.x) * 0.05;
+            camera.position.y += (-targetY - camera.position.y) * 0.05;
+            camera.lookAt(scene.position);
+
+            core.rotation.x += 0.005; core.rotation.y += 0.005;
+            innerCore.rotation.y -= 0.02; innerCore.rotation.z -= 0.01;
+            ring1.rotation.x += 0.01; ring1.rotation.y += 0.005;
+            ring2.rotation.y -= 0.01;
+            
+            const scale = 1 + Math.sin(elapsedTime * 2) * 0.1;
+            core.scale.set(scale, scale, scale);
+
+            const warpFactor = isWarping ? 20 : 0.5;
+            const positions = starMesh.geometry.attributes.position.array;
+            for(let i = 0; i < starsCount * 3; i+=3) {
+                positions[i+2] += warpFactor;
+                if(positions[i+2] > 200) {
+                    positions[i+2] = -1000;
+                    positions[i] = (Math.random() - 0.5) * 2000;
+                    positions[i+1] = (Math.random() - 0.5) * 2000;
+                }
+            }
+            starMesh.geometry.attributes.position.needsUpdate = true;
+
+            if (isWarping) {
+                core.material.color.setHex(0xff0099);
+                ring1.material.color.setHex(0x00f3ff);
+                starsMaterial.size = 3; starsMaterial.opacity = 0.5;
+                camera.fov = 90;
+            } else {
+                core.material.color.setHex(0x00f3ff);
+                ring1.material.color.setHex(0xff0099);
+                starsMaterial.size = 2; starsMaterial.opacity = 0.8;
+                camera.fov += (75 - camera.fov) * 0.05;
+            }
+            camera.updateProjectionMatrix();
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = () => {
+            document.getElementById('loader').style.display = 'none';
+            animate(0);
+        };
+
+    </script>
+</body>
+</html>
